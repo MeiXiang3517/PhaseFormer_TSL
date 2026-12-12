@@ -1,0 +1,883 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能交通大脑 · 预测仪表盘</title>
+    <!-- MapLibre GL JS (WebGL地图) -->
+    <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+    <!-- Chart.js (图表) -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <!-- 字体图标 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        /* 样式保持不变，与用户提供的相同，此处省略以节省篇幅，实际使用时请保留原样 */
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Roboto, system-ui, sans-serif; }
+        body { background: linear-gradient(145deg, #edf2f9 0%, #d9e2ef 100%); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+        .dashboard { width: 1600px; max-width: 100%; background: rgba(255, 255, 255, 0.6); backdrop-filter: blur(15px); border-radius: 48px; padding: 24px 28px; box-shadow: 0 30px 60px rgba(0, 10, 30, 0.25); border: 1px solid rgba(255, 255, 255, 0.5); }
+        .top-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 15px; }
+        .brand { display: flex; align-items: center; gap: 10px; }
+        .brand i { font-size: 2rem; color: #1e3b5c; background: white; padding: 12px; border-radius: 30px; box-shadow: 0 8px 16px rgba(0,30,60,0.1); }
+        .brand h1 { font-size: 1.9rem; font-weight: 600; color: #102a4e; }
+        .weather-time { background: rgba(255,255,255,0.5); padding: 10px 24px; border-radius: 60px; display: flex; align-items: center; gap: 20px; color: #1e3b5c; border: 1px solid rgba(255,255,255,0.8); }
+        .weather-time i { margin-right: 6px; color: #f7b731; }
+        .page { display: none; animation: fade 0.2s ease; }
+        .page.active-page { display: block; }
+        @keyframes fade { from { opacity: 0.3; } to { opacity: 1; } }
+        .prediction-grid { display: grid; grid-template-columns: 1.2fr 2fr 1.2fr; gap: 24px; margin-top: 10px; }
+        .left-panel, .right-panel { display: flex; flex-direction: column; gap: 20px; }
+        .data-card { background: white; border-radius: 32px; padding: 22px; box-shadow: 0 12px 28px rgba(0,20,40,0.1); }
+        .metric-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+        .metric-icon { background: #eef3fc; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #1e3b5c; font-size: 1.4rem; }
+        .metric-value { font-size: 2rem; font-weight: 700; color: #102a4e; }
+        .metric-desc { color: #4f658d; font-size: 0.9rem; }
+        .incident-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #eef2f8; }
+        .incident-item:last-child { border: none; }
+        .incident-icon { width: 36px; height: 36px; background: #ffebe6; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #c03737; }
+        .incident-detail { flex: 1; }
+        .incident-title { font-weight: 600; color: #1e2f4a; }
+        .incident-time { font-size: 0.8rem; color: #7689b5; }
+        .map-card { background: white; border-radius: 32px; padding: 20px; box-shadow: 0 12px 28px rgba(0,20,40,0.1); }
+        .map-header { display: flex; justify-content: space-between; margin-bottom: 12px; color: #2f405c; }
+        #trafficMap { height: 300px; border-radius: 24px; z-index: 1; border: 2px solid rgba(255,255,255,0.5); position: relative; overflow: hidden; }
+        #trafficMapZoom { flex: 1; border-radius: 24px; z-index: 1; border: 2px solid rgba(255,255,255,0.5); position: relative; overflow: hidden; }
+        
+        /* 粒子容器 */
+        .particles-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 10;
+            overflow: hidden;
+        }
+        
+        /* 道路粒子 - 直径缩小1/3 (约6-7px) */
+        .road-particle {
+            position: absolute;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            pointer-events: none;
+            transition: none;
+            will-change: transform;
+        }
+        
+        .road-particle.fast {
+            background: radial-gradient(circle, #00ff88 0%, transparent 70%);
+            box-shadow: 0 0 10px 2px rgba(0, 255, 136, 0.8),
+                        0 0 20px 4px rgba(0, 255, 136, 0.4);
+        }
+        
+        .road-particle.medium {
+            background: radial-gradient(circle, #ffdd00 0%, transparent 70%);
+            box-shadow: 0 0 10px 2px rgba(255, 221, 0, 0.8),
+                        0 0 20px 4px rgba(255, 221, 0, 0.4);
+        }
+        
+        .road-particle.slow {
+            background: radial-gradient(circle, #ff3366 0%, transparent 70%);
+            box-shadow: 0 0 10px 2px rgba(255, 51, 102, 0.8),
+                        0 0 20px 4px rgba(255, 51, 102, 0.4);
+        }
+        
+        /* 流光粒子拖尾 - 同步缩小 */
+        .road-particle::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 20px;
+            height: 1.5px;
+            transform: translate(-50%, -50%);
+            background: linear-gradient(90deg, transparent, currentColor, transparent);
+            opacity: 0.6;
+        }
+        .traffic-chart-container { background: white; border-radius: 32px; padding: 20px; box-shadow: 0 12px 28px rgba(0,20,40,0.1); }
+        .traffic-chart-container h3 { color: #1e3b5c; margin-bottom: 10px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
+        .traffic-chart-container canvas { max-height: 150px; width: 100% !important; }
+        .flow-tags { display: flex; gap: 12px; margin: 15px 0; flex-wrap: wrap; }
+        .tag { background: rgba(58,123,213,0.15); padding: 6px 14px; border-radius: 30px; font-size: 0.8rem; font-weight: 500; color: #1e3b5c; }
+        .tag.high { background: #ffd9d9; color: #b13e3e; }
+        .tag.medium { background: #fff2cc; color: #8e6b1f; }
+        .tag.low { background: #d8f0d8; color: #1f7a1f; }
+        .jump-buttons { display: flex; gap: 16px; margin-top: 10px; }
+        .jump-btn { flex: 1; background: white; border: none; padding: 18px 0; border-radius: 40px; font-weight: 600; font-size: 1rem; color: #1e3b5c; box-shadow: 0 8px 18px rgba(0,40,80,0.1); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; transition: 0.2s; border: 1px solid rgba(255,255,255,0.8); }
+        .jump-btn i { font-size: 1.2rem; }
+        .jump-btn:hover { background: #1e3b5c; color: white; transform: translateY(-2px); }
+        .emergency-grid, .copilot-full { position: relative; }
+        .back-link { display: inline-block; margin-bottom: 20px; background: rgba(255,255,255,0.6); padding: 10px 24px; border-radius: 40px; color: #1e3b5c; font-weight: 500; border: 1px solid white; cursor: pointer; transition: 0.1s; }
+        .back-link i { margin-right: 6px; }
+        .back-link:hover { background: white; }
+        .emergency-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+        .route-list { background: white; border-radius: 32px; padding: 24px; }
+        .route-item { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; border-bottom: 1px solid #eef2f8; }
+        .route-item:last-child { border: none; }
+        .badge-emergency { background: #ffebe6; color: #c03737; padding: 4px 12px; border-radius: 30px; font-weight: 600; font-size:0.8rem; }
+        .badge-emergency.recommend { background: #dff0d8; color: #2b6e2b; }
+        .emergency-map-placeholder { background: #cfddef; border-radius: 32px; display: flex; align-items: center; justify-content: center; flex-direction: column; min-height: 280px; border: 2px dashed white; }
+        .copilot-full { background: white; border-radius: 40px; padding: 30px; max-width: 800px; margin: 0 auto; }
+        .chat-history { max-height: 300px; overflow-y: auto; margin-bottom: 20px; padding-right: 8px; }
+        .chat-bubble { background: #eef3fc; border-radius: 24px 24px 24px 8px; padding: 14px 18px; margin: 10px 0; color: #1e2f4a; }
+        .chat-bubble.ai { background: #1e3b5c; color: white; border-radius: 24px 24px 8px 24px; }
+        .copilot-input { display: flex; gap: 8px; margin-top: 15px; }
+        .copilot-input input { flex: 1; padding: 14px 18px; border: 1px solid #cdd9f0; border-radius: 40px; font-size:0.9rem; }
+        .copilot-input button { background: #1e3b5c; border: none; color: white; width: 50px; border-radius: 50%; cursor: pointer; }
+        .timestamp-btn { background: #eef3fc; border: none; padding: 12px 18px; border-radius: 30px; margin-right:8px; margin-bottom:8px; cursor:pointer; }
+        footer { margin-top: 20px; font-size: 0.7rem; color: #6b7f9f; display: flex; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.5); padding-top: 15px; }
+    </style>
+</head>
+<body>
+<div class="dashboard">
+    <!-- 顶部栏 -->
+    <div class="top-bar">
+        <div class="brand">
+            <i class="fas fa-brain"></i>
+            <h1>城市交通大脑 · 预测中心</h1>
+        </div>
+        <div class="weather-time">
+            <span><i class="fas fa-clock"></i> 14:20:50</span>
+            <span><i class="fas fa-sun"></i> 晴 24°C</span>
+        </div>
+    </div>
+
+    <!-- 页面1: 预测分析 -->
+    <div id="pagePred" class="page active-page">
+        <div class="prediction-grid">
+            <!-- 左侧: 关键指标 & 事故事件 -->
+            <div class="left-panel">
+                <div class="data-card">
+                    <div class="metric-row">
+                        <div class="metric-icon"><i class="fas fa-gauge-high"></i></div>
+                        <div>
+                            <div class="metric-value" id="avgSpeed">45 <small style="font-size:1rem;">km/h</small></div>
+                            <div class="metric-desc">平均速度 · 较昨日+5%</div>
+                        </div>
+                    </div>
+                    <div class="metric-row">
+                        <div class="metric-icon"><i class="fas fa-traffic-light"></i></div>
+                        <div>
+                            <div class="metric-value" id="congestionIndex">3.4 <small>/5</small></div>
+                            <div class="metric-desc">拥堵指数 · 轻度拥堵</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="data-card">
+                    <h3 style="margin-bottom: 12px;"><i class="fas fa-exclamation-triangle" style="color:#dc6b3e;"></i> 实时事故事件</h3>
+                    <div class="incident-item">
+                        <div class="incident-icon"><i class="fas fa-car-crash"></i></div>
+                        <div class="incident-detail">
+                            <div class="incident-title">主街多车追尾</div>
+                            <div class="incident-time">5分钟前 · 影响一条车道</div>
+                        </div>
+                    </div>
+                    <div class="incident-item">
+                        <div class="incident-icon"><i class="fas fa-road"></i></div>
+                        <div class="incident-detail">
+                            <div class="incident-title">I-110 南行施工</div>
+                            <div class="incident-time">15分钟前 · 右侧车道封闭</div>
+                        </div>
+                    </div>
+                    <div class="incident-item">
+                        <div class="incident-icon"><i class="fas fa-car"></i></div>
+                        <div class="incident-detail">
+                            <div class="incident-title">Lincoln Heights 拥堵</div>
+                            <div class="incident-time">持续30分钟 · 速度<20km/h</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 中间: 实时路况地图 -->
+            <div class="map-card">
+                <div class="map-header">
+                    <span><i class="fas fa-map-pin"></i> 洛杉矶 · 实时路况 (METR-LA)</span>
+                    <span>
+                        <i class="fas fa-satellite-dish"></i> 数据更新于1分钟前
+                        <button id="btnZoomMap" style="margin-left:8px; padding:4px 10px; background:#1e3b5c; color:white; border:none; border-radius:20px; cursor:pointer; font-size:0.8rem;"><i class="fas fa-expand-arrows-alt"></i> 放大全景</button>
+                    </span>
+                </div>
+                <div id="trafficMap"></div>
+                <div class="time-slider-container" style="margin-top: 15px; background:rgba(255,255,255,0.7); padding:10px 15px; border-radius:16px;">
+                    <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+                        <span id="sliderTimeLabel" style="font-weight:600; color:#1e3b5c; font-size:0.9rem;"><i class="fas fa-clock"></i> 预测时间: --:--</span>
+                        <span id="sliderValueLabel" style="font-weight:bold; color:#1e3b5c; font-size:0.9rem;">- km/h</span>
+                    </div>
+                    <input type="range" id="timeSlider" min="0" max="95" value="0" style="width: 100%; cursor:pointer;">
+                    <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:#6b7f9f; margin-top:2px;">
+                        <span id="sliderStart">--:--</span>
+                        <span id="sliderEnd">--:--</span>
+                    </div>
+                </div>
+                <div style="margin-top: 15px; background:#f2f7ff; border-radius: 50px; padding: 12px 18px;">
+                    <i class="fas fa-exclamation-triangle" style="color:#dc6b3e;"></i> 主街事故 · 二级响应已启动 <span style="float:right;">建议延长绿灯+15s</span>
+                </div>
+            </div>
+
+            <!-- 右侧: 交通流图 + 跳转按钮 -->
+            <div class="right-panel">
+                <div class="traffic-chart-container">
+                    <h3><i class="fas fa-chart-line"></i> 交通流预测 (METR-LA)</h3>
+                    <canvas id="flowChart"></canvas>
+                    <div class="flow-tags" id="flowTags">
+                        <span class="tag high">>60 km/h 23%</span>
+                        <span class="tag medium">30-60 km/h 48%</span>
+                        <span class="tag low"><30 km/h 29%</span>
+                    </div>
+                </div>
+
+                <!-- 跳转按钮：AI副驾驶 & 应急路线 -->
+                <div class="jump-buttons">
+                    <button class="jump-btn" id="jumpToCopilot"><i class="fas fa-robot"></i> AI副驾驶</button>
+                    <button class="jump-btn" id="jumpToEmergency"><i class="fas fa-exclamation-triangle"></i> 应急路线</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 页面2: 应急推理推荐路线 -->
+    <div id="pageEmerg" class="page">
+        <div class="back-link" id="backFromEmerg"><i class="fas fa-arrow-left"></i> 返回预测分析</div>
+        <div class="emergency-grid">
+            <div class="route-list">
+                <h3 style="margin-bottom:20px;"><i class="fas fa-route"></i> 应急推荐路线 · 避开拥堵</h3>
+                <div class="route-item">
+                    <div><i class="fas fa-map-pin"></i> 主线 · I-110南</div>
+                    <div>12min · 拥堵中</div>
+                    <span class="badge-emergency">备选</span>
+                </div>
+                <div class="route-item">
+                    <div><i class="fas fa-map-pin"></i> 辅线 · Figueroa St</div>
+                    <div>18min · 畅通</div>
+                    <span class="badge-emergency recommend">推荐</span>
+                </div>
+                <div class="route-item">
+                    <div><i class="fas fa-map-pin"></i> 快速路 · 110 Express</div>
+                    <div>15min · 收费</div>
+                    <span class="badge-emergency">备用</span>
+                </div>
+                <div style="margin-top: 30px; background: #fff1e0; border-radius: 28px; padding: 20px;">
+                    <i class="fas fa-light-emergency"></i> <strong>应急推理</strong> 由于主街事故，建议延长绿灯+15秒，并引导车流至Figueroa St。
+                </div>
+            </div>
+            <div class="emergency-map-placeholder">
+                <i class="fas fa-map-location-dot" style="font-size: 3rem; margin-bottom: 10px;"></i>
+                <p>应急路线缩略图 (实时路况)</p>
+                <p style="font-size:0.8rem;">LINCOLN HEIGHTS → LOS ANGELES</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 页面3: AI副驾驶独立界面 -->
+    <div id="pageCopilot" class="page">
+        <div class="back-link" id="backFromCopilot"><i class="fas fa-arrow-left"></i> 返回预测分析</div>
+        <div class="copilot-full">
+            <h2 style="margin-bottom: 10px;"><i class="fas fa-robot"></i> AI副驾驶 · 交通决策支持</h2>
+            <div class="chat-history" id="chatHistory">
+                <div class="chat-bubble ai">您好，我是交通副驾驶。您可以询问实时路况、应急策略或预测流量。</div>
+                <div class="chat-bubble">主街目前的流量是多少？</div>
+                <div class="chat-bubble ai">主街（N Main St）当前流量 312辆/小时，轻度拥堵。</div>
+                <div class="chat-bubble">应急推荐一条从Lincoln Heights到市中心的路线</div>
+                <div class="chat-bubble ai">推荐路线：Figueroa St直达，预计15分钟，无事故。</div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px;">
+                <button class="timestamp-btn" id="quickQuery"><i class="fas fa-clock"></i> 查询流量状态</button>
+                <button class="timestamp-btn" id="quickTimeline"><i class="fas fa-timeline"></i> 时间线</button>
+                <button class="timestamp-btn" id="quickRoute"><i class="fas fa-car"></i> 应急推荐</button>
+            </div>
+            <div class="copilot-input">
+                <input type="text" id="chatInput" placeholder="输入您的需求... (例如: 主街路况)">
+                <button id="sendChatBtn"><i class="fas fa-paper-plane"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 页面4: 地图放大界面 -->
+    <div id="pageMapZoom" class="page">
+        <div class="back-link" id="backFromMapZoom"><i class="fas fa-arrow-left"></i> 返回预测分析</div>
+        <div class="map-card" style="height: 75vh; display: flex; flex-direction: column;">
+            <div class="map-header">
+                <span><i class="fas fa-map-pin" style="font-size:1.5rem; color:#1e3b5c;"></i> <span style="font-size:1.5rem; font-weight:600; color:#1e3b5c;">洛杉矶 · 实时路况全景 (METR-LA)</span></span>
+                <span><i class="fas fa-satellite-dish"></i> 实时同步中</span>
+            </div>
+            <div id="trafficMapZoom" style="flex: 1; border-radius: 24px; z-index: 1; border: 2px solid rgba(255,255,255,0.5);"></div>
+            <div class="time-slider-container" style="margin-top: 15px; background:rgba(255,255,255,0.7); padding:15px; border-radius:24px;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
+                    <span id="sliderTimeLabelZoom" style="font-weight:600; color:#1e3b5c; font-size:1rem;"><i class="fas fa-clock"></i> 预测时间: --:--</span>
+                    <span id="sliderValueLabelZoom" style="font-weight:bold; color:#1e3b5c; font-size:1rem;">- km/h</span>
+                </div>
+                <input type="range" id="timeSliderZoom" min="0" max="95" value="0" style="width: 100%; cursor:pointer;">
+                <div style="display:flex; justify-content:space-between; font-size:0.85rem; color:#6b7f9f; margin-top:5px;">
+                    <span id="sliderStartZoom">--:--</span>
+                    <span id="sliderEndZoom">--:--</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 底部信息 -->
+    <footer>
+        <span><i class="fas fa-map"></i> OpenStreetMap贡献者 CARTO</span>
+        <span><i class="fas fa-database"></i> 数据集 METR-LA · 预测基于时空模型</span>
+    </footer>
+</div>
+
+<script>
+    (function() {
+        // ==================== 配置后端 API 地址 ====================
+        const API_BASE_URL = 'http://localhost:5000/api';  // 请根据实际部署修改
+
+        // 初始化地图和图表
+        let map;
+        let mapZoom;
+        let flowChart;
+        let predictionStore = null;
+        let geojsonData = null;
+
+        // Fetch GeoJSON Explicitly to compute dynamic colors
+        fetch('la_roads.geojson').then(r => r.json()).then(data => {
+            geojsonData = data;
+            geojsonData.features.forEach(f => {
+                f.properties.variance = Math.random() * 0.4 - 0.2; // 随机波动系数 -20% ~ +20%
+                f.properties.predict_color = f.properties.color; // 默认颜色
+            });
+            if (predictionStore) {
+                updateMapFlow(0);
+            }
+        });
+
+        function updateMapFlow(step) {
+            if (!geojsonData || !predictionStore) return;
+            const baseSpeed = predictionStore.values[step];
+            const timeLabel = predictionStore.labels[step];
+            
+            // 更新 UI 标签
+            const timeStr = `<i class="fas fa-clock"></i> 预测时间: ${timeLabel}`;
+            const valStr = `${baseSpeed.toFixed(1)} km/h`;
+            ['sliderTimeLabel', 'sliderTimeLabelZoom'].forEach(id => { const el = document.getElementById(id); if(el) el.innerHTML = timeStr; });
+            ['sliderValueLabel', 'sliderValueLabelZoom'].forEach(id => { const el = document.getElementById(id); if(el) el.innerText = valStr; });
+            
+            // 同步进度条
+            ['timeSlider', 'timeSliderZoom'].forEach(id => {
+                const el = document.getElementById(id);
+                if(el && el.value !== String(step)) el.value = step;
+            });
+
+            // 计算所有道路的模拟流量变化（每条道路独立计算）
+            geojsonData.features.forEach((f, index) => {
+                // 为每条道路计算独特的速度（基于基础速度和道路索引）
+                const variationSeed = (index * 9301 + 49297) % 233280;
+                const variation = (variationSeed / 233280 - 0.5) * 0.6; // -30% 到 +30%
+                let speed = baseSpeed * (1 + variation);
+                
+                if (f.properties.highway === 'motorway') speed *= 1.15;
+                if (speed > 120) speed = 120;
+                if (speed < 0) speed = 0;
+
+                // 颜色映射：根据速度给定红黄绿变化
+                if (speed > 55) {
+                    f.properties.predict_color = '#2ecc71'; // 绿畅通
+                } else if (speed > 30) {
+                    f.properties.predict_color = '#f1c40f'; // 黄缓行
+                } else {
+                    f.properties.predict_color = '#e74c3c'; // 红拥堵
+                }
+            });
+
+            // 更新地图数据源
+            // 对 geojsonData 进行深度克隆（破坏引用），强制 WebGL 引擎在热更新时重绘整个图层的颜色样式
+            const newGeoJson = JSON.parse(JSON.stringify(geojsonData));
+            if (map && map.getSource('la_roads')) {
+                map.getSource('la_roads').setData(newGeoJson);
+            }
+            if (mapZoom && mapZoom.getSource('la_roads')) {
+                mapZoom.getSource('la_roads').setData(newGeoJson);
+            }
+            
+            // 更新粒子颜色（根据当前速度）
+            updateParticleColors(baseSpeed);
+        }
+
+        function initMap() {
+            if (map) return;
+            map = new maplibregl.Map({
+                container: 'trafficMap',
+                style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+                center: [-118.2437, 34.0522],
+                zoom: 11
+            });
+
+            map.on('load', () => {
+                // 加载我们自助获取的自主建模 OSM 路网矢量数据
+                map.addSource('la_roads', {
+                    type: 'geojson',
+                    data: 'la_roads.geojson'
+                });
+
+                map.addLayer({
+                    'id': 'la_roads_layer',
+                    'type': 'line',
+                    'source': 'la_roads',
+                    'layout': {
+                        'line-join': 'round',
+                        'line-cap': 'round'
+                    },
+                    'paint': {
+                        'line-color': ['coalesce', ['get', 'predict_color'], ['get', 'color']],
+                        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1, 15, 4],
+                        'line-opacity': 0.8
+                    }
+                });
+
+                // 添加原有的事故与位置标记
+                new maplibregl.Marker({color: "#3498db"}).setLngLat([-118.2437, 34.0522])
+                    .setPopup(new maplibregl.Popup({offset: 25}).setText('洛杉矶市中心')).addTo(map);
+                new maplibregl.Marker({color: "#e74c3c"}).setLngLat([-118.225, 34.065])
+                    .setPopup(new maplibregl.Popup({offset: 25}).setText('主街事故点')).addTo(map);
+                new maplibregl.Marker({color: "#2ecc71"}).setLngLat([-118.260, 34.075])
+                    .setPopup(new maplibregl.Popup({offset: 25}).setText('Lincoln Heights')).addTo(map);
+
+                // 添加流光粒子效果
+                addParticleEffect(map);
+            });
+        }
+
+        function initZoomMap() {
+            if (mapZoom) return;
+            mapZoom = new maplibregl.Map({
+                container: 'trafficMapZoom',
+                style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+                center: [-118.2437, 34.0522],
+                zoom: 12
+            });
+
+            mapZoom.on('load', () => {
+                mapZoom.addSource('la_roads', {
+                    type: 'geojson',
+                    data: 'la_roads.geojson'
+                });
+
+                mapZoom.addLayer({
+                    'id': 'la_roads_layer',
+                    'type': 'line',
+                    'source': 'la_roads',
+                    'layout': {
+                        'line-join': 'round',
+                        'line-cap': 'round'
+                    },
+                    'paint': {
+                        'line-color': ['coalesce', ['get', 'predict_color'], ['get', 'color']],
+                        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 16, 6],
+                        'line-opacity': 0.9
+                    }
+                });
+
+                new maplibregl.Marker({color: "#3498db"}).setLngLat([-118.2437, 34.0522])
+                    .setPopup(new maplibregl.Popup({offset: 25}).setText('洛杉矶市中心')).addTo(mapZoom);
+                new maplibregl.Marker({color: "#e74c3c"}).setLngLat([-118.225, 34.065])
+                    .setPopup(new maplibregl.Popup({offset: 25}).setText('主街事故点')).addTo(mapZoom).togglePopup();
+                new maplibregl.Marker({color: "#2ecc71"}).setLngLat([-118.260, 34.075])
+                    .setPopup(new maplibregl.Popup({offset: 25}).setText('Lincoln Heights')).addTo(mapZoom);
+
+                // 添加流光粒子效果
+                addParticleEffect(mapZoom);
+            });
+        }
+
+        // 全局粒子管理器
+        const particleManagers = new Map();
+        
+        // 道路流光粒子效果
+        function addParticleEffect(mapInstance) {
+            const container = mapInstance.getContainer();
+            
+            // 创建粒子容器
+            const particlesContainer = document.createElement('div');
+            particlesContainer.className = 'particles-container';
+            particlesContainer.id = 'particles-' + Math.random().toString(36).substr(2, 9);
+            container.appendChild(particlesContainer);
+            
+            // 等待 GeoJSON 数据加载
+            const checkGeoJSON = setInterval(() => {
+                if (geojsonData && geojsonData.features) {
+                    clearInterval(checkGeoJSON);
+                    const manager = initRoadParticles(mapInstance, particlesContainer);
+                    particleManagers.set(mapInstance, manager);
+                }
+            }, 100);
+            
+            // 5秒后停止检查
+            setTimeout(() => clearInterval(checkGeoJSON), 5000);
+        }
+        
+        // 更新所有粒子颜色（根据滑动条速度）
+        function updateParticleColors(speed) {
+            particleManagers.forEach(manager => {
+                manager.updateColors(speed);
+            });
+        }
+        
+        // 初始化道路粒子
+        function initRoadParticles(mapInstance, container) {
+            const particles = [];
+            const particleCount = 60; // 粒子数量
+            let currentSpeed = 50; // 默认速度
+            
+            // 获取所有道路线段
+            const roadSegments = [];
+            geojsonData.features.forEach(feature => {
+                if (feature.geometry && feature.geometry.coordinates) {
+                    const coords = feature.geometry.coordinates;
+                    if (feature.geometry.type === 'LineString') {
+                        for (let i = 0; i < coords.length - 1; i++) {
+                            roadSegments.push([coords[i], coords[i + 1]]);
+                        }
+                    } else if (feature.geometry.type === 'MultiLineString') {
+                        coords.forEach(line => {
+                            for (let i = 0; i < line.length - 1; i++) {
+                                roadSegments.push([line[i], line[i + 1]]);
+                            }
+                        });
+                    }
+                }
+            });
+            
+            if (roadSegments.length === 0) return { updateColors: () => {} };
+            
+            // 根据速度获取颜色类名
+            function getColorClass(speed) {
+                if (speed > 55) return 'fast';      // 绿色 - 畅通
+                if (speed > 30) return 'medium';    // 黄色 - 中等
+                return 'slow';                      // 红色 - 拥挤
+            }
+            
+            // 为每条道路计算速度（基于基础速度和道路特性）
+            function calculateRoadSpeed(baseSpeed, roadIndex) {
+                // 为每条道路生成一个独特的变化系数（基于道路索引和随机种子）
+                const variationSeed = (roadIndex * 9301 + 49297) % 233280;
+                const variation = (variationSeed / 233280 - 0.5) * 0.6; // -30% 到 +30% 的变化
+                let speed = baseSpeed * (1 + variation);
+                
+                // 高速公路稍微快一点
+                if (roadIndex % 3 === 0) speed *= 1.1;
+                
+                return Math.max(0, Math.min(120, speed));
+            }
+            
+            // 创建粒子类
+            class RoadParticle {
+                constructor() {
+                    this.element = document.createElement('div');
+                    this.element.className = 'road-particle fast';
+                    container.appendChild(this.element);
+                    this.roadIndex = 0; // 道路索引
+                    this.reset();
+                }
+                
+                reset() {
+                    // 随机选择一条道路段
+                    this.roadIndex = Math.floor(Math.random() * roadSegments.length);
+                    this.segment = roadSegments[this.roadIndex];
+                    this.progress = Math.random(); // 0-1 在线段上的位置
+                    this.baseSpeed = 0.002 + Math.random() * 0.003;
+                    this.speed = this.baseSpeed * (Math.random() > 0.5 ? 1 : -1);
+                    this.updateColor();
+                    this.updatePosition();
+                }
+                
+                updateColor() {
+                    // 根据该道路的具体速度设置颜色
+                    const roadSpeed = calculateRoadSpeed(currentSpeed, this.roadIndex);
+                    const colorClass = getColorClass(roadSpeed);
+                    this.element.className = 'road-particle ' + colorClass;
+                }
+                
+                updatePosition() {
+                    if (!this.segment) return;
+                    
+                    // 计算当前位置坐标
+                    const start = this.segment[0];
+                    const end = this.segment[1];
+                    const lng = start[0] + (end[0] - start[0]) * this.progress;
+                    const lat = start[1] + (end[1] - start[1]) * this.progress;
+                    
+                    // 转换为屏幕坐标
+                    const point = mapInstance.project([lng, lat]);
+                    
+                    // 计算移动方向角度
+                    const nextProgress = this.progress + this.speed * 10;
+                    const nextLng = start[0] + (end[0] - start[0]) * Math.max(0, Math.min(1, nextProgress));
+                    const nextLat = start[1] + (end[1] - start[1]) * Math.max(0, Math.min(1, nextProgress));
+                    const nextPoint = mapInstance.project([nextLng, nextLat]);
+                    const angle = Math.atan2(nextPoint.y - point.y, nextPoint.x - point.x) * 180 / Math.PI;
+                    
+                    // 应用位置和旋转（偏移量同步缩小1/3）
+                    this.element.style.transform = `translate(${point.x - 3}px, ${point.y - 3}px) rotate(${angle}deg)`;
+                }
+                
+                update() {
+                    if (!this.segment) return;
+                    
+                    this.progress += this.speed;
+                    
+                    // 到达线段末端时重置
+                    if (this.progress >= 1 || this.progress <= 0) {
+                        this.reset();
+                    } else {
+                        this.updatePosition();
+                    }
+                }
+            }
+            
+            // 创建粒子
+            for (let i = 0; i < particleCount; i++) {
+                particles.push(new RoadParticle());
+            }
+            
+            // 动画循环
+            let animationId;
+            function animate() {
+                particles.forEach(p => p.update());
+                animationId = requestAnimationFrame(animate);
+            }
+            animate();
+            
+            // 地图移动时更新所有粒子位置
+            mapInstance.on('move', () => {
+                particles.forEach(p => p.updatePosition());
+            });
+            
+            // 地图卸载时清理
+            mapInstance.on('remove', () => {
+                cancelAnimationFrame(animationId);
+                container.remove();
+            });
+            
+            // 返回管理器对象
+            return {
+                updateColors: (speed) => {
+                    currentSpeed = speed;
+                    // 使用 requestAnimationFrame 批量更新，保持丝滑
+                    requestAnimationFrame(() => {
+                        particles.forEach(p => p.updateColor());
+                    });
+                }
+            };
+        }
+
+        // 初始化图表（空数据，等待 API 填充）
+        function initChart() {
+            const ctx = document.getElementById('flowChart').getContext('2d');
+            if (flowChart) flowChart.destroy();
+            flowChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '流量 (辆/小时)',
+                        data: [],
+                        borderColor: '#1e3b5c',
+                        backgroundColor: 'rgba(30,59,92,0.05)',
+                        tension: 0.2,
+                        fill: true,
+                        pointBackgroundColor: '#3a7bd5'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } }
+                }
+            });
+        }
+
+        // ==================== 调用预测模型接口 ====================
+        async function fetchPredictionData() {
+            try {
+                // 可根据需要传递参数，例如路段、日期等
+                const response = await fetch(`${API_BASE_URL}/predict/traffic-flow`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({})  // 可添加参数
+                });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const result = await response.json();
+                if (result.code === 200) {
+                    const data = result.data;
+                    // 更新图表
+                    flowChart.data.labels = data.labels;
+                    flowChart.data.datasets[0].data = data.values;
+                    flowChart.update();
+
+                    // 保存数据并更新进度条
+                    predictionStore = data;
+                    const maxStep = data.labels.length - 1;
+                    ['timeSlider', 'timeSliderZoom'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if(el) { el.max = maxStep; }
+                    });
+                    ['sliderStart', 'sliderStartZoom'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if(el) el.innerText = data.labels[0];
+                    });
+                    ['sliderEnd', 'sliderEndZoom'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if(el) el.innerText = data.labels[maxStep];
+                    });
+                    // 重绘画布路网
+                    const curStep = document.getElementById('timeSlider') ? document.getElementById('timeSlider').value : 0;
+                    updateMapFlow(curStep);
+
+                    // 更新左侧指标
+                    document.getElementById('avgSpeed').innerHTML = data.average_speed + ' <small>km/h</small>';
+                    document.getElementById('congestionIndex').innerHTML = data.congestion_index + ' <small>/5</small>';
+
+                    // 更新流量分布标签
+                    const tags = document.getElementById('flowTags');
+                    tags.innerHTML = `
+                        <span class="tag high">>60 km/h ${data.flow_distribution.high}%</span>
+                        <span class="tag medium">30-60 km/h ${data.flow_distribution.medium}%</span>
+                        <span class="tag low"><30 km/h ${data.flow_distribution.low}%</span>
+                    `;
+                } else {
+                    console.error('预测接口返回错误:', result.message);
+                }
+            } catch (error) {
+                console.error('调用预测接口失败:', error);
+            }
+        }
+
+        // ==================== AI副驾驶聊天接口 ====================
+        async function sendChatMessage(message) {
+            try {
+                const response = await fetch(`${API_BASE_URL}/chat`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: message })
+                });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const result = await response.json();
+                if (result.code === 200) {
+                    return result.data.reply;
+                } else {
+                    return '抱歉，服务暂时不可用。';
+                }
+            } catch (error) {
+                console.error('聊天接口调用失败:', error);
+                return '网络错误，请稍后重试。';
+            }
+        }
+
+        // 页面切换
+        const pagePred = document.getElementById('pagePred');
+        const pageEmerg = document.getElementById('pageEmerg');
+        const pageCopilot = document.getElementById('pageCopilot');
+        const pageMapZoom = document.getElementById('pageMapZoom');
+
+        function showPage(pageId) {
+            pagePred.classList.remove('active-page');
+            pageEmerg.classList.remove('active-page');
+            pageCopilot.classList.remove('active-page');
+            if (pageMapZoom) pageMapZoom.classList.remove('active-page');
+            if (pageId === 'pred') {
+                pagePred.classList.add('active-page');
+                setTimeout(() => { if (map) map.resize(); }, 50);
+            } else if (pageId === 'emerg') {
+                pageEmerg.classList.add('active-page');
+            } else if (pageId === 'copilot') {
+                pageCopilot.classList.add('active-page');
+            } else if (pageId === 'mapZoom') {
+                pageMapZoom.classList.add('active-page');
+                initZoomMap();
+                setTimeout(() => { if (mapZoom) mapZoom.resize(); }, 50);
+            }
+        }
+
+        // 跳转按钮
+        document.getElementById('jumpToCopilot').addEventListener('click', () => showPage('copilot'));
+        document.getElementById('jumpToEmergency').addEventListener('click', () => showPage('emerg'));
+        document.getElementById('btnZoomMap').addEventListener('click', () => showPage('mapZoom'));
+        document.getElementById('backFromEmerg').addEventListener('click', () => showPage('pred'));
+        document.getElementById('backFromCopilot').addEventListener('click', () => showPage('pred'));
+        document.getElementById('backFromMapZoom').addEventListener('click', () => showPage('pred'));
+
+        // 启动
+        window.addEventListener('DOMContentLoaded', () => {
+            ['timeSlider', 'timeSliderZoom'].forEach(id => {
+                const el = document.getElementById(id);
+                if(el) {
+                    el.addEventListener('input', (e) => {
+                        updateMapFlow(parseInt(e.target.value));
+                    });
+                }
+            });
+        });
+
+        window.onload = function() {
+            initMap();
+            initChart();
+            // 首次获取预测数据
+            fetchPredictionData();
+            // 每5分钟刷新一次预测数据
+            setInterval(fetchPredictionData, 5 * 60 * 1000);
+            setTimeout(() => { if (map) map.resize(); }, 200);
+        };
+
+        window.addEventListener('resize', function() {
+            if (map && pagePred.classList.contains('active-page')) map.resize();
+            if (mapZoom && pageMapZoom && pageMapZoom.classList.contains('active-page')) mapZoom.resize();
+        });
+
+        // ==================== AI副驾驶真实聊天交互 ====================
+        const sendBtn = document.getElementById('sendChatBtn');
+        const chatInput = document.getElementById('chatInput');
+        const chatHistory = document.getElementById('chatHistory');
+
+        // 发送消息
+        async function handleSendMessage() {
+            const userMsg = chatInput.value.trim();
+            if (!userMsg) return;
+
+            // 添加用户消息
+            const userBubble = document.createElement('div');
+            userBubble.className = 'chat-bubble';
+            userBubble.innerText = userMsg;
+            chatHistory.appendChild(userBubble);
+            chatInput.value = '';
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+
+            // 调用接口获取回复
+            const reply = await sendChatMessage(userMsg);
+            const aiBubble = document.createElement('div');
+            aiBubble.className = 'chat-bubble ai';
+            aiBubble.innerText = reply;
+            chatHistory.appendChild(aiBubble);
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+
+        sendBtn.addEventListener('click', handleSendMessage);
+        chatInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleSendMessage();
+        });
+
+        // 快捷按钮（模拟简单查询，也可调用接口）
+        document.getElementById('quickQuery').addEventListener('click', () => {
+            chatInput.value = '查询流量状态';
+            handleSendMessage();
+        });
+        document.getElementById('quickTimeline').addEventListener('click', () => {
+            chatInput.value = '时间线';
+            handleSendMessage();
+        });
+        document.getElementById('quickRoute').addEventListener('click', () => {
+            chatInput.value = '应急推荐';
+            handleSendMessage();
+        });
+    })();
+</script>
+</body>
+</html>
